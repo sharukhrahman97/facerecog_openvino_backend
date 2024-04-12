@@ -1,0 +1,55 @@
+<html>
+
+<head>
+    <title>Streamer</title>
+</head>
+
+<body>
+    <video autoplay></video>
+    <img src="https://picsum.photos/seed/picsum/426/240" id="image-out">
+    <script>
+        // get video dom element
+        const video = document.querySelector('video');
+        const img = document.querySelector('#image-out');
+
+        // request access to webcam
+        navigator.mediaDevices.getUserMedia({ audio: false, video: { width: 426, height: 240 } }).then((stream) => video.srcObject = stream);
+
+        // returns a frame encoded in base64
+        const getFrame = () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            canvas.getContext('2d').drawImage(video, 0, 0);
+            { {/*  const imageData = ctx.getImageData(0, 0, video.width, video.height);  */ } }
+            canvas.toBlob((blob) => {
+                const reader = new FileReader();
+                reader.onload = function () {
+                    const arrayBuffer = reader.result;
+                    const blob = new Blob([arrayBuffer], { type: 'image/jpeg' });
+                }
+                reader.readAsArrayBuffer(blob);
+                ws.send(blob)
+            }, 'image/jpeg');
+        }
+        const WS_URL = 'ws:localhost:8000/face-detection';
+        const FPS = 3;
+        const ws = new WebSocket(WS_URL);
+        ws.onopen = () => {
+            console.log(`Connected to ${WS_URL}`);
+            setInterval(() => {
+                getFrame();
+            }, 1000);
+        }
+        ws.onmessage = event => {
+            // set the base64 string to the src tag of the image
+            const message = event.data;
+            console.log(message, message instanceof Blob)
+            { {/*  const bytes = atob(message.split(',')[1]);  */ } }
+            img.src = URL.createObjectURL(message);
+            { {/*  img.src = "data:image/jpeg;base64," + message;  */ } }
+        }
+    </script>
+</body>
+
+</html>
