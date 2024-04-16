@@ -39,7 +39,7 @@
             console.log(`Connected to ${WS_URL}`);
             setInterval(() => {
                 getFrame();
-            }, 1000);
+            }, 5000);
         }
         ws.onmessage = event => {
             // set the base64 string to the src tag of the image

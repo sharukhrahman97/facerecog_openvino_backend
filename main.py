@@ -14,7 +14,6 @@
  See the License for the specific language governing permissions and
  limitations under the License.
 """
-
 import logging as log
 import sys
 from argparse import ArgumentParser
@@ -41,10 +40,18 @@ from common.images_capture import open_images_capture
 from model_api.models import OutputTransform
 from model_api.performance_metrics import PerformanceMetrics
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import HTMLResponse
 import asyncio
 from types import SimpleNamespace
+
+from sqlalchemy.orm import Session
+from sql.api.attendance import mark_attendance
+from sql.database import SessionLocal, engine, Base
+
+from fastapi_utilities import repeat_every
+from contextlib import asynccontextmanager
+from sql.api.drop_everything import drop_everything
 
 # from functools import partial
 
@@ -52,8 +59,26 @@ from types import SimpleNamespace
 #     {"iceServers": [{"urls": ["stun:stun.l.google.com:19302"]}]}
 # )
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    await reset_db()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 # frame_processor = None
+# Base.metadata.create_all(bind=engine)
+
+
+# Dependency
+def get_db():
+    db = SessionLocal()
+    try:
+        yield db
+    finally:
+        db.close()
+
 
 log.basicConfig(
     format="[ %(levelname)s ] %(message)s", level=log.DEBUG, stream=sys.stdout
@@ -327,11 +352,14 @@ class FrameProcessor:
         return [rois, landmarks, face_identities]
 
 
-def draw_detections(frame, frame_processor, detections, output_transform):
+def draw_detections(frame, frame_processor, detections, output_transform, db):
     size = frame.shape[:2]
     frame = output_transform.resize(frame)
     for roi, landmarks, identity in zip(*detections):
         text = frame_processor.face_identifier.get_identity_label(identity.id)
+        print(text)
+        if text != FaceIdentifier.UNKNOWN_ID_LABEL:
+            mark_attendance(db=db, roll_no=text)
         if identity.id != FaceIdentifier.UNKNOWN_ID:
             text += " %.2f%%" % (100.0 * (1 - identity.distance))
 
@@ -439,12 +467,14 @@ def center_crop(frame, crop_size):
 #         log.info(rep)
 
 
-def process_frame(frame, frame_processor):
+def process_frame(frame, frame_processor, db):
     try:
         print("proc")
         detections = frame_processor.process(frame)
         output_transform = OutputTransform(frame.shape[:2], None)
-        frame = draw_detections(frame, frame_processor, detections, output_transform)
+        frame = draw_detections(
+            frame, frame_processor, detections, output_transform, db
+        )
         return frame
     except Exception as e:
         print(e)
@@ -466,7 +496,7 @@ async def receive(websocket: WebSocket, queue: asyncio.Queue):
         pass
 
 
-async def process(websocket: WebSocket, queue: asyncio.Queue):
+async def process(websocket: WebSocket, queue: asyncio.Queue, db: Session):
     # args = build_argparser().parse_args()
     frame_processor = FrameProcessor(args)
     while True:
@@ -474,7 +504,7 @@ async def process(websocket: WebSocket, queue: asyncio.Queue):
         bytedata = await queue.get()
         data = np.frombuffer(bytedata, dtype=np.uint8)
         img = cv2.imdecode(data, 1)
-        frame = process_frame(img, frame_processor)
+        frame = process_frame(img, frame_processor, db)
         buffer = cv2.imencode(".jpg", frame)[1]
         data_encode = np.array(buffer)
         encoded_frame = data_encode.tobytes()
@@ -482,10 +512,10 @@ async def process(websocket: WebSocket, queue: asyncio.Queue):
 
 
 @app.websocket("/face-detection")
-async def face_detection(websocket: WebSocket):
+async def face_detection(websocket: WebSocket, db: Session = Depends(get_db)):
     await websocket.accept()
     queue: asyncio.Queue = asyncio.Queue(maxsize=10)
-    detect_task = asyncio.create_task(process(websocket, queue))
+    detect_task = asyncio.create_task(process(websocket, queue, db))
     try:
         while True:
             await receive(websocket, queue)
@@ -493,8 +523,11 @@ async def face_detection(websocket: WebSocket):
         detect_task.cancel()
         await websocket.close()
 
-    # sys.exit(main() or 0)
+
+@app.on_event("startup")
+@repeat_every(seconds=24 * 60 * 60)
+async def reset_db():
+    await drop_everything(engine=engine)
 
 
-# @app.on_event("startup")
-# async def startup():
+# sys.exit(main() or 0)
