@@ -49,7 +49,7 @@ from sqlalchemy.orm import Session
 from sql.api.attendance import mark_attendance
 from sql.database import SessionLocal, engine, Base
 
-from fastapi_utilities import repeat_every
+from fastapi_utilities import repeat_at
 from contextlib import asynccontextmanager
 from sql.api.drop_everything import drop_everything
 
@@ -525,7 +525,7 @@ async def face_detection(websocket: WebSocket, db: Session = Depends(get_db)):
 
 
 @app.on_event("startup")
-@repeat_every(seconds=24 * 60 * 60)
+@repeat_at(cron="0 0 * * *")
 async def reset_db():
     await drop_everything(engine=engine)
 
