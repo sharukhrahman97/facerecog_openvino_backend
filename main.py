@@ -49,7 +49,7 @@ from sqlalchemy.orm import Session
 from sql.api.attendance import mark_attendance
 from sql.database import SessionLocal, engine, Base
 
-from fastapi_utilities import repeat_at
+from fastapi_utilities import repeat_at, repeat_every
 from contextlib import asynccontextmanager
 from sql.api.drop_everything import drop_everything
 
@@ -62,7 +62,7 @@ from sql.api.drop_everything import drop_everything
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await reset_db()
+    reset_db()
     yield
 
 
@@ -526,6 +526,7 @@ async def face_detection(websocket: WebSocket, db: Session = Depends(get_db)):
 
 @app.on_event("startup")
 @repeat_at(cron="0 0 * * *")
+# @repeat_every(seconds=100)
 async def reset_db():
     await drop_everything(engine=engine)
 
